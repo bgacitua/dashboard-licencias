@@ -2,13 +2,15 @@ import React, { useEffect, useState } from 'react'
 import { postResultado } from '../services/compensaciones'
 import { LOCALE } from './PasoResultado'
 import EvaluacionHay from './EvaluacionHay'
+import ItemsCargo from './ItemsCargo'
 
 const ESTADISTICAS = [['p25', 'P25'], ['mediana', 'Mediana'], ['promedio', 'Promedio'], ['p75', 'P75']]
 
-// Cifras de la homologación vigente: COMP1 mensual (cargos / híbrido) y COMP3_REAL anual (subfamilia / promedio).
-function Detalle({ c, estudio, evaluados, esAdmin, lector, onHay }) {
+// Cifras de la homologación vigente: COMP1 mensual y COMP3_REAL anual del cargo / híbrido; subfamilia de respaldo.
+function Detalle({ c, estudio, evaluados, esAdmin, lector, onHay, onItems }) {
   const [r, setR] = useState(null)
   const [hay, setHay] = useState(false)
+  const [verItems, setVerItems] = useState(false)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -19,10 +21,15 @@ function Detalle({ c, estudio, evaluados, esAdmin, lector, onHay }) {
   }, [c.id])
 
   const fmt = new Intl.NumberFormat(LOCALE[estudio.pais], { style: 'currency', currency: estudio.moneda, maximumFractionDigits: 0 })
-  const fila = (medida, tipos) => tipos.map((t) => r?.filas.find((f) => f.medida_codigo === medida && f.tipo === t)).find(Boolean)
+  // Híbrido (o el cargo si es uno); si no tiene promedio (supresión Mercer), la subfamilia o su promedio
+  const tipos = [c.cargos?.length > 1 ? 'hibrido' : 'cargo', 'promedio_subfamilias', 'subfamilia']
+  const fila = (medida) => {
+    const l = tipos.map((t) => r?.filas.find((f) => f.medida_codigo === medida && f.tipo === t)).filter(Boolean)
+    return l.find((f) => f.promedio != null) || l[0]
+  }
   const bloques = r && [
-    ['Sueldo mensual (COMP1)', fila('COMP1', ['hibrido', 'cargo']), r.factor_mensual],
-    ['Compensación total anual (COMP3_REAL)', fila('COMP3_REAL', ['promedio_subfamilias', 'subfamilia']), 1],
+    ['Sueldo mensual (COMP1)', fila('COMP1'), r.factor_mensual],
+    ['Compensación total anual (COMP3_REAL)', fila('COMP3_REAL'), 1],
   ]
 
   return (
@@ -60,11 +67,15 @@ function Detalle({ c, estudio, evaluados, esAdmin, lector, onHay }) {
         </button>
       )}
       {hay && <EvaluacionHay c={c} pais={estudio.pais} evaluados={evaluados} onGuardado={(h) => onHay(c.id, h)} soloLectura={!esAdmin} />}
+      <button type="button" onClick={() => setVerItems(!verItems)} className="block text-xs font-medium text-app-muted hover:text-app-ink">
+        {verItems ? '▾' : '▸'} Ítems de compensación{c.items?.length ? ` (${c.items.length})` : ''}
+      </button>
+      {verItems && <ItemsCargo c={c} estudio={estudio} mercado={r && fila} editable={esAdmin} onGuardado={onItems} />}
     </div>
   )
 }
 
-function Fila({ c, estudio, evaluados, esAdmin, lector, onEditar, onHay }) {
+function Fila({ c, estudio, evaluados, esAdmin, lector, onEditar, onHay, onItems }) {
   const [abierto, setAbierto] = useState(false)
   return (
     <div>
@@ -87,12 +98,12 @@ function Fila({ c, estudio, evaluados, esAdmin, lector, onEditar, onHay }) {
           </button>
         )}
       </div>
-      {abierto && <Detalle c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} lector={lector} onHay={onHay} />}
+      {abierto && <Detalle c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} lector={lector} onHay={onHay} onItems={onItems} />}
     </div>
   )
 }
 
-export default function CargosEmpresa({ estudio, cargos, todos, esAdmin, lector, soloActivos, onSoloActivos, onEditar, onHay }) {
+export default function CargosEmpresa({ estudio, cargos, todos, esAdmin, lector, soloActivos, onSoloActivos, onEditar, onHay, onItems }) {
   const [q, setQ] = useState('')
   const [orden, setOrden] = useState('') // '' original | desc | asc por grado HAY
   if (!cargos) return <p className="text-sm text-app-muted">Cargando…</p>
@@ -129,7 +140,7 @@ export default function CargosEmpresa({ estudio, cargos, todos, esAdmin, lector,
         <p className="text-sm text-app-muted">No hay cargos para mostrar.</p>
       ) : (
         <div className="divide-y divide-app-line rounded-xl border border-app-line bg-white text-sm">
-          {lista.map((c) => <Fila key={c.id} c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} lector={lector} onEditar={onEditar} onHay={onHay} />)}
+          {lista.map((c) => <Fila key={c.id} c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} lector={lector} onEditar={onEditar} onHay={onHay} onItems={onItems} />)}
         </div>
       )}
     </div>

@@ -323,6 +323,35 @@ def test_hay_guardar_solo_admin_y_recalcula():
     service._tablas_hay = None
 
 
+
+def test_items_solo_admin_edita():
+    from app.modules.compensaciones.schemas import ItemCargoIn, ItemIn
+    body = ItemIn(estudio_id=1, nombre=" Movilización ", tipo="garantizado", forma="monto", periodicidad="mensual", valor=50000)
+    db = FakeSession({})
+    assert _status(lambda: router.crear_item(body, db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.guardar_items_cargo(5, [], db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.crear_item(body, FakeSession({}), ADMIN)) == 409  # nombre repetido en el país
+    db = FakeSession({"INSERT INTO compensaciones.item": [{"id": 3}]})
+    assert router.crear_item(body, db, ADMIN) == {"id": 3}
+    assert db.llamadas[-1][1]["nombre"] == "Movilización" and db.llamadas[-1][1]["usuario"] == "gabriel"
+    assert ItemIn(**{**body.model_dump(), "forma": "uf"}).forma == "uf"  # aguinaldos en UF (CL)
+    db = FakeSession({})
+    router.guardar_items_cargo(5, [ItemCargoIn(item_id=3, valor=1.5)], db, ADMIN)
+    assert "DELETE" in db.llamadas[0][0] and "i.pais = ce.pais" in db.llamadas[1][0]  # no asigna ítems de otro país
+    assert db.llamadas[1][1] == {"item_id": 3, "valor": 1.5, "c": 5}
+    router.items(1, db, ADMIN)
+    assert db.llamadas[-1][1] == {"estudio_id": 1}
+    db = FakeSession({})
+    assert _status(lambda: router.editar_item(3, body, db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.borrar_item(3, db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.editar_item(3, body, db, ADMIN)) == 404
+    assert "i.forma <> :forma" in db.llamadas[0][0] and "nombre" not in db.llamadas[1][1]  # el nombre no se edita
+    db = FakeSession({})
+    db.execute = lambda sql, p=None: (db.llamadas.append((str(sql), p)), SimpleNamespace(rowcount=1))[1]
+    router.borrar_item(3, db, ADMIN)
+    assert "cargo_item" in db.llamadas[0][0] and db.llamadas[1][1] == {"id": 3}  # primero lo quita de los cargos
+
+
 def main():
     fallos = 0
     for nombre, fn in sorted(globals().items()):

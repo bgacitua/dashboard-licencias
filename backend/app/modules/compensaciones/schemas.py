@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,6 +11,8 @@ class Estudio(BaseModel):
     anio: int
     moneda: str
     factor_mensual: float
+    uf: float | None = None  # valor UF (solo CL), para ítems en UF
+    tasas: dict | None = None  # tasas Chile de la calculadora (IMM, tope gratificación)
 
 
 class MatchIn(BaseModel):
@@ -80,6 +83,33 @@ class CargoEmpresaOut(BaseModel):
     hay_grado: int | None
     hay_puntos: int | None
     personas: int  # personas activas con este cargo (v_dotacion)
+    sueldo_mediana: float | None  # mediana mensual del sueldo base de esas personas
+    items: list[dict] | None  # [{item_id, nombre, tipo, forma, periodicidad, valor}] asignados al cargo
+
+
+
+class ItemIn(BaseModel):
+    """Ítem del catálogo: garantizado suma a COMP2, variable a COMP3; sueldos = n° de sueldos base; uf = UF (CL); gratificacion = art. 50 (CL)."""
+    estudio_id: int
+    nombre: str = Field(min_length=1, max_length=100)
+    tipo: Literal["garantizado", "variable"]
+    forma: Literal["monto", "sueldos", "uf", "gratificacion"]
+    periodicidad: Literal["mensual", "anual"]
+    valor: float = Field(ge=0)
+
+
+class Item(BaseModel):
+    id: int
+    nombre: str
+    tipo: str
+    forma: str
+    periodicidad: str
+    valor: float
+
+
+class ItemCargoIn(BaseModel):
+    item_id: int
+    valor: float = Field(ge=0)
 
 
 class PersonaOut(BaseModel):

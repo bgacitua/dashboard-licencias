@@ -6,10 +6,13 @@ from sqlalchemy.orm import Session
 def estudios(db: Session, paises: list[str] | None):
     """`paises=None` (admin) trae todos."""
     return db.execute(text("""
-        SELECT id, vista, pais, anio, moneda, factor_mensual
-        FROM compensaciones.estudio
-        WHERE CAST(:paises AS text[]) IS NULL OR pais = ANY(CAST(:paises AS text[]))
-        ORDER BY pais, anio DESC
+        SELECT e.id, e.vista, e.pais, e.anio, e.moneda, e.factor_mensual,
+               -- solo Chile, de la calculadora (las actualiza n8n): UF para ítems en UF, tasas para la gratificación
+               cc.uf_value AS uf, cc.tasas
+        FROM compensaciones.estudio e
+        LEFT JOIN calculadora.country_config cc ON e.pais = 'CL' AND cc.pais = 'chile'
+        WHERE CAST(:paises AS text[]) IS NULL OR e.pais = ANY(CAST(:paises AS text[]))
+        ORDER BY e.pais, e.anio DESC
     """), {"paises": paises}).mappings().all()
 
 
@@ -66,7 +69,7 @@ def detalle(db: Session, estudio_id: int, nivel: str, cargos: list[str]):
                m.p25, m.mediana, m.promedio, m.p75
         FROM compensaciones.v_mercado m
         WHERE m.estudio_id = :estudio_id AND m.nivel_codigo = :nivel
-          AND m.medida_codigo IN ('COMP1', 'COMP3_REAL')
+          AND m.medida_codigo IN ('COMP1', 'COMP2', 'COMP3_REAL')
           AND (m.cargo_codigo = ANY(:cargos)
                OR (m.es_core AND m.subfamilia_codigo IN (
                      SELECT subfamilia_codigo FROM compensaciones.puesto
@@ -86,7 +89,7 @@ def hibrido(db: Session, estudio_id: int, nivel: str, cargos: list[str]):
         FROM compensaciones.v_mercado m
         WHERE m.estudio_id = :estudio_id AND m.nivel_codigo = :nivel
           AND m.cargo_codigo = ANY(:cargos) AND NOT m.es_core
-          AND m.medida_codigo IN ('COMP1', 'COMP3_REAL')
+          AND m.medida_codigo IN ('COMP1', 'COMP2', 'COMP3_REAL')
         GROUP BY m.medida_codigo
     """), {"estudio_id": estudio_id, "nivel": nivel, "cargos": cargos}).mappings().all()
 
@@ -138,7 +141,7 @@ def cargo_del_pais_del_estudio(db: Session, cargo_empresa_id: int, estudio_id: i
 
 
 def cargos_empresa(db: Session, estudio_id: int):
-    """Cargos del país del estudio + su homologación vigente (la última) + n° de personas activas."""
+    """Cargos del país del estudio + su homologación vigente (la última) + personas activas, mediana de sueldo base e ítems."""
     return db.execute(text("""
         SELECT ce.id, ce.code, ce.name,
                -- el texto cargado a mano (migración 041) le gana al de Snowflake
@@ -159,9 +162,11 @@ def cargos_empresa(db: Session, estudio_id: int):
                       FROM compensaciones.puesto p
                       WHERE p.estudio_id = e.id AND p.cargo_codigo = ANY(h.cargos_elegidos)
                       ORDER BY p.cargo_codigo, p.nivel_codigo = h.nivel_codigo DESC) x) AS descriptores,
-               hv.grado AS hay_grado, hv.puntos_total AS hay_puntos,
-               (SELECT count(*) FROM compensaciones.v_dotacion d
-                 WHERE d.pais = ce.pais AND d.role_id = ce.id_origen) AS personas
+               hv.grado AS hay_grado, hv.puntos_total AS hay_puntos, dot.personas, dot.sueldo_mediana,
+               (SELECT json_agg(json_build_object('item_id', i.id, 'nombre', i.nombre, 'tipo', i.tipo, 'forma', i.forma,
+                                                  'periodicidad', i.periodicidad, 'valor', ci.valor) ORDER BY i.tipo, i.nombre)
+                FROM compensaciones.cargo_item ci JOIN compensaciones.item i ON i.id = ci.item_id
+                WHERE ci.cargo_empresa_id = ce.id) AS items
         FROM compensaciones.estudio e
         JOIN compensaciones.cargo_empresa ce ON ce.pais = e.pais
         LEFT JOIN LATERAL (
@@ -170,6 +175,10 @@ def cargos_empresa(db: Session, estudio_id: int):
           ORDER BY a.created_at DESC, a.id DESC LIMIT 1) h ON true
         LEFT JOIN compensaciones.nivel n ON n.codigo = h.nivel_codigo
         LEFT JOIN compensaciones.v_hay_vigente hv ON hv.cargo_empresa_id = ce.id
+        -- personas activas y mediana mensual de su sueldo base (base interna de los ítems)
+        LEFT JOIN LATERAL (
+          SELECT count(*) AS personas, percentile_cont(0.5) WITHIN GROUP (ORDER BY d.base_wage) AS sueldo_mediana
+          FROM compensaciones.v_dotacion d WHERE d.pais = ce.pais AND d.role_id = ce.id_origen) dot ON true
         LEFT JOIN compensaciones.cbo cbo ON ce.pais = 'BR'
           AND cbo.codigo = lpad(regexp_replace(ce.code, '[^0-9]', '', 'g'), 6, '0')
         WHERE e.id = :estudio_id
@@ -280,3 +289,63 @@ def hay_historial(db: Session, cargo_empresa_id: int, paises: list[str] | None):
           AND (CAST(:paises AS text[]) IS NULL OR ce.pais = ANY(CAST(:paises AS text[])))
         ORDER BY h.created_at DESC, h.id DESC
     """), {"cargo_empresa_id": cargo_empresa_id, "paises": paises}).mappings().all()
+
+
+# ---------------------------------------------------------------- Ítems de compensación
+def items(db: Session, estudio_id: int):
+    """Catálogo de ítems del país del estudio."""
+    return db.execute(text("""
+        SELECT i.id, i.nombre, i.tipo, i.forma, i.periodicidad, i.valor
+        FROM compensaciones.item i JOIN compensaciones.estudio e ON e.pais = i.pais
+        WHERE e.id = :estudio_id ORDER BY i.nombre
+    """), {"estudio_id": estudio_id}).mappings().all()
+
+
+def crear_item(db: Session, i: dict, usuario: str):
+    """None si ya existe un ítem con ese nombre en el país."""
+    fila = db.execute(text("""
+        INSERT INTO compensaciones.item (pais, nombre, tipo, forma, periodicidad, valor, creado_por)
+        SELECT e.pais, :nombre, :tipo, :forma, :periodicidad, :valor, :usuario
+        FROM compensaciones.estudio e WHERE e.id = :estudio_id
+        ON CONFLICT (pais, nombre) DO NOTHING
+        RETURNING id, nombre, tipo, forma, periodicidad, valor
+    """), {**i, "usuario": usuario}).mappings().first()
+    db.commit()
+    return fila
+
+
+def editar_item(db: Session, item_id: int, i: dict):
+    """Cambia tipo, forma, periodicidad y valor (no el nombre); None si no existe.
+    Si cambia la forma, el valor de los cargos deja de tener sentido (ej. monto -> UF): se reemplaza por el nuevo."""
+    p = {**i, "id": item_id}
+    db.execute(text("""
+        UPDATE compensaciones.cargo_item ci SET valor = :valor FROM compensaciones.item i
+        WHERE i.id = ci.item_id AND i.id = :id AND i.forma <> :forma
+    """), p)
+    fila = db.execute(text("""
+        UPDATE compensaciones.item SET tipo = :tipo, forma = :forma, periodicidad = :periodicidad, valor = :valor
+        WHERE id = :id RETURNING id, nombre, tipo, forma, periodicidad, valor
+    """), p).mappings().first()
+    db.commit()
+    return fila
+
+
+def borrar_item(db: Session, item_id: int) -> bool:
+    """Borra el ítem del catálogo y de los cargos que lo tengan."""
+    db.execute(text("DELETE FROM compensaciones.cargo_item WHERE item_id = :id"), {"id": item_id})
+    n = db.execute(text("DELETE FROM compensaciones.item WHERE id = :id"), {"id": item_id}).rowcount
+    db.commit()
+    return bool(n)
+
+
+def guardar_items_cargo(db: Session, cargo_empresa_id: int, items: list[dict]) -> None:
+    """Reemplaza los ítems del cargo; descarta los de otro país."""
+    db.execute(text("DELETE FROM compensaciones.cargo_item WHERE cargo_empresa_id = :c"), {"c": cargo_empresa_id})
+    for i in items:
+        db.execute(text("""
+            INSERT INTO compensaciones.cargo_item (cargo_empresa_id, item_id, valor)
+            SELECT ce.id, i.id, :valor FROM compensaciones.cargo_empresa ce
+            JOIN compensaciones.item i ON i.pais = ce.pais AND i.id = :item_id
+            WHERE ce.id = :c
+        """), {**i, "c": cargo_empresa_id})
+    db.commit()

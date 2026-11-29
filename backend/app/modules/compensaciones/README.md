@@ -14,7 +14,12 @@ POST /api/v1/compensaciones/resultado                   -> COMP1 y COMP3_REAL de
 POST /api/v1/compensaciones/analisis                    -> guarda el análisis (botón "Guardar análisis")
 GET  /api/v1/compensaciones/analisis?estudio_id         -> historial de todos (solo admin, 403)
 DELETE /api/v1/compensaciones/analisis/{id}            -> borra un análisis (solo admin, 403; 404 si no existe)
-GET  /api/v1/compensaciones/cargos-empresa?estudio_id     -> cargos del país del estudio + homologación (con descriptores Mercer por código) y grado HAY vigentes + n° de personas activas (v_dotacion)
+GET  /api/v1/compensaciones/cargos-empresa?estudio_id     -> cargos del país del estudio + homologación (con descriptores Mercer por código) y grado HAY vigentes + n° de personas activas y mediana de su sueldo base (v_dotacion) + ítems asignados
+GET  /api/v1/compensaciones/items?estudio_id            -> catálogo de ítems de compensación del país
+POST /api/v1/compensaciones/items                       -> crea un ítem (solo admin; 409 si el nombre existe en el país)
+PUT  /api/v1/compensaciones/items/{id}                  -> edita tipo, forma, periodicidad y valor (solo admin; no el nombre; si cambia la forma, reemplaza el valor en los cargos)
+DELETE /api/v1/compensaciones/items/{id}                -> borra el ítem del catálogo y de los cargos (solo admin)
+PUT  /api/v1/compensaciones/cargos-empresa/{id}/items   -> reemplaza los ítems del cargo (solo admin; descarta los de otro país)
 GET  /api/v1/compensaciones/hay/opciones                 -> combinaciones válidas de Know-How, Solución y Responsabilidad
 POST /api/v1/compensaciones/hay/calcular                 -> puntos por factor, total y grado (no escribe)
 POST /api/v1/compensaciones/hay/evaluacion               -> guarda la evaluación de un cargo (solo admin; recalcula en el servidor)
@@ -36,6 +41,17 @@ son las mismas para CL, PE y BR y las carga `carga_hay.py referencias`, fuera de
 las deja en memoria: **tras recargarlas, reiniciar el backend**. Cada evaluación guarda las entradas y un snapshot del
 resultado en `hay_evaluacion`; vigente = la última por cargo (`v_hay_vigente`). La carga inicial desde el Excel queda
 con `origen='excel'`.
+
+## Ítems de compensación
+
+Bonos, movilización, etc. por cargo (migración 044; diseño: `claude/diseno_items_compensacion_v1.md` del proyecto).
+Catálogo por país en `compensaciones.item` (tipo garantizado → COMP2, variable → COMP3; forma monto o n° de sueldos;
+periodicidad mensual o anual; en Chile también forma UF, migración 045, con `uf_value` de `calculadora.country_config`
+(pais = 'chile', la actualiza n8n) que llega en `/estudios` como `uf`; y forma gratificación, migración 046: art. 50,
+min(25% × mediana base, GRATIFICACION_MAX_IMM × SUELDO_MINIMO / 12) mensual, con `tasas` de la misma fila y la función
+`gratificacionChile` de `features/calculadora/lib/calculations.js`) y asignación con valor propio en `cargo_item`. En el Detalle del cargo se comparan,
+en anual: base vs COMP1, base + garantizados vs COMP2 y total vs COMP3_REAL. Base = mediana mensual del sueldo base
+de las personas activas del cargo × factor mensual. Mercado: híbrido o cargo; si no tiene promedio, la subfamilia.
 
 ## Dotación
 
@@ -64,7 +80,7 @@ Cargos empresa en lectura (sin la calculadora HAY), en los países de `paises`. 
 Un estudio de otro país responde 404. Los cambios rigen sin reiniciar.
 `lector = true` (migración 042, con `admin = false`) ve todas las pestañas (Historial, Dotación, calculadora HAY) de sus `paises`, pero sin guardar ni borrar: no ve la cola masiva, Editar ni los botones de guardar, y los endpoints de escritura le responden 403.
 
-Solo `POST /analisis`, `DELETE /analisis/{id}` y `POST /hay/evaluacion` escriben en BD: probar cargos y niveles no deja registros.
+Solo `POST /analisis`, `DELETE /analisis/{id}`, `POST /hay/evaluacion`, `POST/PUT/DELETE /items` y `PUT /cargos-empresa/{id}/items` escriben en BD: probar cargos y niveles no deja registros.
 Al abrir un análisis del historial el resultado se recalcula con el estudio.
 
 El país, la moneda y el factor mensual salen de `compensaciones.estudio`: no hay
@@ -111,6 +127,11 @@ psql -d rh_cramer -f backend/migrations/038_dotacion.sql
 psql -d rh_cramer -f backend/migrations/039_bandas.sql
 psql -d rh_cramer -f backend/migrations/040_bandas_fijas.sql
 psql -d rh_cramer -f backend/migrations/041_descriptor_manual.sql
+psql -d rh_cramer -f backend/migrations/042_acceso_lector.sql
+psql -d rh_cramer -f backend/migrations/043_nomina_br.sql
+psql -d rh_cramer -f backend/migrations/044_items_cargo.sql
+psql -d rh_cramer -f backend/migrations/045_items_uf.sql
+psql -d rh_cramer -f backend/migrations/046_items_gratificacion.sql
 ```
 
 Idempotente. Crea el schema si falta, deja intactos los datos y da de alta el

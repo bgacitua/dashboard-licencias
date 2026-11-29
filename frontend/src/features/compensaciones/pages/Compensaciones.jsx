@@ -204,7 +204,8 @@ export default function Compensaciones() {
                 <CargosEmpresa key={estudio.id} estudio={estudio} cargos={visibles} todos={cargos} esAdmin={esAdmin} lector={lector}
                   soloActivos={soloActivos} onSoloActivos={setSoloActivos}
                   onEditar={(c) => abrirCargo(c, undefined, false)}
-                  onHay={(id, h) => setCargos((l) => l.map((c) => (c.id === id ? { ...c, hay_grado: h.grado, hay_puntos: h.puntos_total } : c)))} />
+                  onHay={(id, h) => setCargos((l) => l.map((c) => (c.id === id ? { ...c, hay_grado: h.grado, hay_puntos: h.puntos_total } : c)))}
+                  onItems={() => getCargosEmpresa(estudio.id).then(setCargos).catch(() => {})} />
               </div>
               {/* El flujo queda montado al ir al historial, para no perder lo que se estaba probando */}
               <div hidden={vista !== 'nuevo'}>

@@ -22,8 +22,8 @@ from app.db.deps import get_db
 from . import repository as repo
 from . import service
 from .schemas import (Analisis, AnalisisIn, CambioOut, CargoEmpresaOut, Estudio, HayEntradas, HayEvaluacion,
-                      HayEvaluacionIn, HayResultado, MatchIn, MatchOut, Nivel, PersonaOut, ResultadoIn,
-                      ResultadoOut)
+                      HayEvaluacionIn, HayResultado, Item, ItemCargoIn, ItemIn, MatchIn, MatchOut, Nivel, PersonaOut,
+                      ResultadoIn, ResultadoOut)
 
 router = APIRouter(dependencies=[Depends(require_module("compensaciones"))])
 
@@ -101,6 +101,46 @@ def resultado(body: ResultadoIn, db: Db, acc: Acc):
 def cargos_empresa(estudio_id: int, db: Db, acc: Acc):
     _permitir(db, acc, estudio_id)
     return service.cargos_empresa(db, estudio_id)
+
+
+@router.get("/items", response_model=list[Item])
+def items(estudio_id: int, db: Db, acc: Acc):
+    _permitir(db, acc, estudio_id)
+    return repo.items(db, estudio_id)
+
+
+@router.post("/items", response_model=Item)
+def crear_item(body: ItemIn, db: Db, acc: Acc):
+    _solo_admin(acc)
+    fila = repo.crear_item(db, {**body.model_dump(), "nombre": body.nombre.strip()}, acc.username)
+    if not fila:
+        raise HTTPException(409, "Ya existe un ítem con ese nombre en el país (o el estudio no existe)")
+    return fila
+
+
+@router.put("/items/{item_id}", response_model=Item)
+def editar_item(item_id: int, body: ItemIn, db: Db, acc: Acc):
+    """Solo admin. El nombre no cambia; el cambio rige en todos los cargos que lo tienen."""
+    _solo_admin(acc)
+    fila = repo.editar_item(db, item_id, body.model_dump(include={"tipo", "forma", "periodicidad", "valor"}))
+    if not fila:
+        raise HTTPException(404, "Ítem no encontrado")
+    return fila
+
+
+@router.delete("/items/{item_id}", status_code=204)
+def borrar_item(item_id: int, db: Db, acc: Acc):
+    """Solo admin. También lo quita de los cargos."""
+    _solo_admin(acc)
+    if not repo.borrar_item(db, item_id):
+        raise HTTPException(404, "Ítem no encontrado")
+
+
+@router.put("/cargos-empresa/{cargo_empresa_id}/items", status_code=204)
+def guardar_items_cargo(cargo_empresa_id: int, body: list[ItemCargoIn], db: Db, acc: Acc):
+    """Reemplaza los ítems del cargo (solo admin)."""
+    _solo_admin(acc)
+    repo.guardar_items_cargo(db, cargo_empresa_id, [i.model_dump() for i in body])
 
 
 @router.get("/dotacion", response_model=list[PersonaOut])

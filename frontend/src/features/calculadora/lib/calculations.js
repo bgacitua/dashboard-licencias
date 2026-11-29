@@ -1,5 +1,11 @@
 // features/calculadora/lib/calculations.js
 
+// Gratificación legal Chile (art. 50): 25% del sueldo base mensual con tope de GRATIFICACION_MAX_IMM IMM al año.
+// También la usa el módulo Compensaciones (ítems del cargo).
+export function gratificacionChile(sueldoBase, tasas) {
+  return Math.min(sueldoBase * 0.25, (tasas.GRATIFICACION_MAX_IMM * tasas.SUELDO_MINIMO) / 12)
+}
+
 function calcularImpuesto(baseTributable, tramos) {
   if (baseTributable <= 0 || tramos.length === 0) return 0
   const tramo = tramos.find(t => baseTributable >= t.desde && baseTributable <= t.hasta)
@@ -45,10 +51,7 @@ function simular(
   const topeAFPSalud = tasas.TOPE_AFP_SALUD_UF * ufValue
   const topeCesantia = tasas.TOPE_CESANTIA_UF * ufValue
 
-  const gratificacion = Math.min(
-    sueldoBase * 0.25,
-    (tasas.GRATIFICACION_MAX_IMM * tasas.SUELDO_MINIMO) / 12
-  )
+  const gratificacion = gratificacionChile(sueldoBase, tasas)
 
   const imponible = sueldoBase + gratificacion + bonosImponibles
   const impAfectoAFPSalud = Math.min(imponible, topeAFPSalud)
