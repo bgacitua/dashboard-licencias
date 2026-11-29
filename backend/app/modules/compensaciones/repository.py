@@ -14,9 +14,9 @@ def estudios(db: Session, paises: list[str] | None):
 
 
 def acceso(db: Session, username: str):
-    """{admin, paises} del usuario en el módulo; None si no tiene fila."""
+    """{admin, lector, paises} del usuario en el módulo; None si no tiene fila."""
     return db.execute(text(
-        "SELECT admin, paises FROM compensaciones.acceso WHERE username = :username"
+        "SELECT admin, lector, paises FROM compensaciones.acceso WHERE username = :username"
     ), {"username": username}).mappings().first()
 
 
@@ -140,9 +140,13 @@ def cargo_del_pais_del_estudio(db: Session, cargo_empresa_id: int, estudio_id: i
 def cargos_empresa(db: Session, estudio_id: int):
     """Cargos del país del estudio + su homologación vigente (la última) + n° de personas activas."""
     return db.execute(text("""
-        SELECT ce.id, ce.code, ce.name, ce.description, ce.requirements,
+        SELECT ce.id, ce.code, ce.name,
+               -- el texto cargado a mano (migración 041) le gana al de Snowflake
+               coalesce(nullif(ce.description_manual, ''), ce.description) AS description,
+               coalesce(nullif(ce.requirements_manual, ''), ce.requirements) AS requirements,
                -- descriptor del match: objetivos + los 10 primeros títulos CBO (solo BR)
-               nullif(left(concat_ws(chr(10), nullif(ce.description, ''), 'Ocupación CBO: '
+               nullif(left(concat_ws(chr(10), coalesce(nullif(ce.description_manual, ''), nullif(ce.description, '')),
+                 'Ocupación CBO: '
                  || array_to_string((string_to_array(cbo.titulos, ', '))[1:10], ', ')), 4000), '') AS descriptor,
                h.id AS analisis_id, h.cargos_elegidos AS cargos, h.nivel_codigo AS nivel,
                n.nombre AS nivel_nombre, h.creado_por, h.created_at,

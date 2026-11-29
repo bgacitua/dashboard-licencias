@@ -198,6 +198,18 @@ def test_dotacion_por_estudio_y_404():
     assert _status(lambda: router.historial_persona(1, 3, db, chile)) == 403 and "v_dotacion" not in db.sql
 
 
+def test_lector_ve_su_pais_sin_editar():
+    lector = router.Acceso("lector_cl", False, ["CL"], True)
+    db, llamar = _guardar(lector, cargo_ok=True)
+    assert _status(llamar) == 403 and "INSERT" not in db.sql  # no guarda
+    db = FakeSession({})
+    assert _status(lambda: router.borrar(7, db, lector)) == 403 and not db.llamadas  # no borra
+    db = FakeSession({"FROM compensaciones.estudio WHERE": [ESTUDIO]})
+    assert router.historial_persona(1, 3, db, lector) == []  # lee su país
+    peru = router.Acceso("lector_pe", False, ["PE"], True)
+    assert _status(lambda: router.historial(1, db, peru)) == 404  # país ajeno
+
+
 def test_historial_binds():
     db = FakeSession({})
     assert router.historial_persona(1, 3, db, router.Acceso("gpavez", True, None)) == []
@@ -248,16 +260,18 @@ def test_analisis_e_historial_solo_admin():
 
 
 def test_acceso_por_pais():
-    admin = FakeSession({"FROM compensaciones.acceso": [{"admin": True, "paises": []}]})
-    assert router._acceso(admin, SimpleNamespace(username="gpavez")) == ("gpavez", True, None)
+    admin = FakeSession({"FROM compensaciones.acceso": [{"admin": True, "lector": False, "paises": []}]})
+    assert router._acceso(admin, SimpleNamespace(username="gpavez")) == ("gpavez", True, None, False)
     assert admin.llamadas[-1][1] == {"username": "gpavez"}
-    assert router._acceso(FakeSession({}), SimpleNamespace(username="nadie")) == ("nadie", False, [])
-    db = FakeSession({"FROM compensaciones.acceso": [{"admin": False, "paises": ["PE"]}]})
+    assert router._acceso(FakeSession({}), SimpleNamespace(username="nadie")) == ("nadie", False, [], False)
+    db = FakeSession({"FROM compensaciones.acceso": [{"admin": False, "lector": False, "paises": ["PE"]}]})
     peru = router._acceso(db, SimpleNamespace(username="rrhh_pe"))
-    assert peru == ("rrhh_pe", False, ["PE"])
+    assert peru == ("rrhh_pe", False, ["PE"], False)
 
     router.estudios(db, peru)
     assert db.llamadas[-1][1] == {"paises": ["PE"]}
+    db = FakeSession({"FROM compensaciones.acceso": [{"admin": False, "lector": True, "paises": ["CL"]}]})
+    assert router._acceso(db, SimpleNamespace(username="lector_cl")) == ("lector_cl", False, ["CL"], True)
     router.estudios(db, router.Acceso("gpavez", True, None))
     assert db.llamadas[-1][1] == {"paises": None}
 

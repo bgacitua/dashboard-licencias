@@ -34,6 +34,7 @@ class Acceso(NamedTuple):
     username: str
     admin: bool
     paises: list[str] | None  # None = todos (admin)
+    lector: bool = False  # ve todas las pestañas de sus países, sin editar
 
 
 def _acceso(db: Db, usuario=Depends(get_current_active_user)) -> Acceso:
@@ -41,7 +42,7 @@ def _acceso(db: Db, usuario=Depends(get_current_active_user)) -> Acceso:
     r = repo.acceso(db, usuario.username)
     if r and r["admin"]:
         return Acceso(usuario.username, True, None)
-    return Acceso(usuario.username, False, list(r["paises"]) if r else [])
+    return Acceso(usuario.username, False, list(r["paises"]) if r else [], bool(r and r["lector"]))
 
 
 Acc = Annotated[Acceso, Depends(_acceso)]
@@ -55,6 +56,13 @@ def _permitir(db: Session, acc: Acceso, estudio_id: int) -> None:
             raise HTTPException(404, "Estudio no encontrado")
 
 
+def _lectura(db: Session, acc: Acceso, estudio_id: int) -> None:
+    """Admin o lector; el lector solo en los países de su acceso."""
+    if not (acc.admin or acc.lector):
+        raise HTTPException(403, "Solo un administrador del módulo")
+    _permitir(db, acc, estudio_id)
+
+
 def _solo_admin(acc: Acceso) -> None:
     """Historial, Dotación, guardar análisis y la evaluación HAY son solo del admin del módulo."""
     if not acc.admin:
@@ -63,7 +71,7 @@ def _solo_admin(acc: Acceso) -> None:
 
 @router.get("/permisos")
 def permisos(acc: Acc):
-    return {"admin": acc.admin}
+    return {"admin": acc.admin, "lector": acc.lector}
 
 
 @router.get("/estudios", response_model=list[Estudio])
@@ -97,14 +105,14 @@ def cargos_empresa(estudio_id: int, db: Db, acc: Acc):
 
 @router.get("/dotacion", response_model=list[PersonaOut])
 def dotacion(estudio_id: int, db: Db, acc: Acc):
-    _solo_admin(acc)
+    _lectura(db, acc, estudio_id)
     return service.dotacion(db, estudio_id)
 
 
 @router.get("/dotacion/historial", response_model=list[CambioOut])
 def historial_persona(estudio_id: int, employee_id: int, db: Db, acc: Acc):
     """[] si la persona no tiene cambios o no es de la dotación del país del estudio."""
-    _solo_admin(acc)
+    _lectura(db, acc, estudio_id)
     return repo.historial_persona(db, estudio_id, employee_id)
 
 
@@ -121,7 +129,7 @@ def guardar(body: AnalisisIn, db: Db, acc: Acc):
 
 @router.get("/analisis", response_model=list[Analisis])
 def historial(estudio_id: int, db: Db, acc: Acc):
-    _solo_admin(acc)
+    _lectura(db, acc, estudio_id)
     return repo.historial(db, estudio_id, None)
 
 
@@ -158,6 +166,7 @@ def hay_guardar(body: HayEvaluacionIn, db: Db, acc: Acc):
 
 @router.get("/hay/evaluacion", response_model=list[HayEvaluacion])
 def hay_historial(cargo_empresa_id: int, db: Db, acc: Acc):
-    """Historial del cargo (la primera es la vigente). Solo admin: la calculadora no se muestra al resto."""
-    _solo_admin(acc)
+    """Historial del cargo (la primera es la vigente). Admin o lector (filtrado por sus países)."""
+    if not (acc.admin or acc.lector):
+        raise HTTPException(403, "Solo un administrador del módulo")
     return repo.hay_historial(db, cargo_empresa_id, acc.paises)

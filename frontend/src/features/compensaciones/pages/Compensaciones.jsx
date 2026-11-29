@@ -18,6 +18,7 @@ const segmento = (activo) => `px-3 py-1.5 text-xs font-medium ${activo ? 'bg-app
 
 export default function Compensaciones() {
   const [esAdmin, setEsAdmin] = useState(false) // admin del módulo (compensaciones.acceso)
+  const [lector, setLector] = useState(false) // lector: ve todas las pestañas de sus países, sin editar
   const [estudios, setEstudios] = useState(null)
   const [pais, setPais] = useState('CL')
   const [estudioId, setEstudioId] = useState(null)
@@ -38,7 +39,7 @@ export default function Compensaciones() {
   const [personas, setPersonas] = useState(null) // dotación para los filtros de Cargos empresa (solo admin)
 
   useEffect(() => {
-    getPermisos().then((p) => setEsAdmin(p.admin)).catch(() => {})
+    getPermisos().then((p) => { setEsAdmin(p.admin); setLector(p.lector) }).catch(() => {})
     getEstudios()
       .then((l) => {
         setEstudios(l)
@@ -59,8 +60,8 @@ export default function Compensaciones() {
   useEffect(() => {
     if (vista !== 'cargos' || !estudio) return
     getCargosEmpresa(estudio.id).then(setCargos).catch(() => setError('No se pudieron cargar los cargos de la empresa.'))
-    if (esAdmin) getDotacion(estudio.id).then(setPersonas).catch(() => setError('No se pudo cargar la dotación para los filtros.'))
-  }, [vista, estudio?.id, esAdmin])
+    if (esAdmin || lector) getDotacion(estudio.id).then(setPersonas).catch(() => setError('No se pudo cargar la dotación para los filtros.'))
+  }, [vista, estudio?.id, esAdmin, lector])
 
   const reiniciar = () => {
     setPaso('match')
@@ -170,7 +171,7 @@ export default function Compensaciones() {
 
           <div className="mb-4 inline-flex overflow-hidden rounded-md border border-app-line">
             {[['nuevo', 'Buscar cargo'], ['historial', 'Historial'], ['cargos', 'Cargos empresa'], ['dotacion', 'Dotación']]
-              .filter(([valor]) => esAdmin || valor === 'nuevo' || valor === 'cargos') // Historial y Dotación: solo admin
+              .filter(([valor]) => esAdmin || lector || valor === 'nuevo' || valor === 'cargos') // Historial y Dotación: admin o lector
               .map(([valor, etiqueta]) => (
               <button key={valor} type="button" aria-pressed={vista === valor} onClick={() => setVista(valor)}
                 className={segmento(vista === valor)}>
@@ -187,7 +188,7 @@ export default function Compensaciones() {
             <p className="text-sm text-app-muted">{estudios.length ? `Sin estudio de mercado cargado para ${NOMBRE_PAIS[pais]}.` : 'No tienes países habilitados en Compensaciones.'}</p>
           ) : (
             <>
-              {vista === 'historial' && <Historial key={estudio.id} estudio={estudio} onAbrir={abrir} />}
+              {vista === 'historial' && <Historial key={estudio.id} estudio={estudio} onAbrir={abrir} soloLectura={!esAdmin} />}
               {vista === 'dotacion' && (
                 <Suspense fallback={<p className="text-sm text-app-muted">Cargando…</p>}>
                   <Dotacion key={estudio.id} estudio={estudio} />
@@ -195,12 +196,12 @@ export default function Compensaciones() {
               )}
               {/* La cola queda montada al ir al flujo: sigue preparando mientras se revisa */}
               <div hidden={vista !== 'cargos'} className="space-y-4">
-                {esAdmin && filtros}
+                {(esAdmin || lector) && filtros}
                 {esAdmin && (
                   <ColaMasiva key={`cola-${estudio.id}`} estudio={estudio} cargos={visibles || []} preparados={preparados}
                     onListo={(id, m) => setPreparados((p) => ({ ...p, [id]: m }))} onRevisar={revisar} />
                 )}
-                <CargosEmpresa key={estudio.id} estudio={estudio} cargos={visibles} todos={cargos} esAdmin={esAdmin}
+                <CargosEmpresa key={estudio.id} estudio={estudio} cargos={visibles} todos={cargos} esAdmin={esAdmin} lector={lector}
                   soloActivos={soloActivos} onSoloActivos={setSoloActivos}
                   onEditar={(c) => abrirCargo(c, undefined, false)}
                   onHay={(id, h) => setCargos((l) => l.map((c) => (c.id === id ? { ...c, hay_grado: h.grado, hay_puntos: h.puntos_total } : c)))} />

@@ -4,6 +4,7 @@ import { getDotacion } from '../services/compensaciones'
 import { LOCALE } from './PasoResultado'
 import useFiltros from './Filtros'
 import FichaPersona, { BANDA, POS, compa, decimal, posBanda, posicion } from './FichaPersona'
+import TablaPersonas from './TablaPersonas'
 
 const pct = (n, d) => (d ? `${Math.round((n / d) * 100)}%` : '—')
 // Desplazamiento horizontal determinístico (±0,25) para que no se tapen los del mismo grado
@@ -32,6 +33,7 @@ export default function Dotacion({ estudio }) {
   const colores = { bajo: tok('brand'), dentro: '#2f6f8f', sobre: '#b7791f', sinref: tok('outline') }
   const locale = LOCALE[estudio.pais]
   const compacto = new Intl.NumberFormat(locale, { notation: 'compact' })
+  const moneda = new Intl.NumberFormat(locale, { style: 'currency', currency: estudio.moneda, maximumFractionDigits: 0 })
 
   const enGrafico = lista.filter((p) => p.hay_grado != null && p.base_wage != null)
   const [grupos, ubicar] = modo === 'banda' ? [BANDA, posBanda] : [POS, posicion]
@@ -98,21 +100,26 @@ export default function Dotacion({ estudio }) {
         ))}
       </div>
 
-      <div className="rounded-xl border border-app-line bg-white p-3">
-        <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="text-sm font-semibold text-app-ink">Sueldo base mensual vs grado HAY</h2>
-          <span className="flex items-center gap-1 text-xs text-app-muted">Colorear por
-            {[['mercado', 'Mercado'], ['banda', 'Banda interna']].map(([k, t]) => (
-              <button key={k} type="button" onClick={() => setModo(k)}
-                className={`rounded-full border px-2 py-0.5 ${modo === k ? 'border-app-ink text-app-ink' : 'border-app-line'}`}>{t}</button>
-            ))}
-          </span>
-          <span className="text-xs text-app-muted">Rueda: acercar · Arrastrar: mover · Lupa: seleccionar un área · Doble clic en un punto: ficha</span>
+      {/* Desplegables abiertos por defecto (como Filtros): se pueden ocultar el gráfico y la tabla */}
+      <details open className="rounded-xl border border-app-line bg-white">
+        <summary className="cursor-pointer px-3 py-2 text-sm font-semibold text-app-ink">Sueldo base mensual vs grado HAY</summary>
+        <div className="border-t border-app-line p-3">
+          <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+            <span className="flex items-center gap-1 text-xs text-app-muted">Colorear por
+              {[['mercado', 'Mercado'], ['banda', 'Banda interna']].map(([k, t]) => (
+                <button key={k} type="button" onClick={() => setModo(k)}
+                  className={`rounded-full border px-2 py-0.5 ${modo === k ? 'border-app-ink text-app-ink' : 'border-app-line'}`}>{t}</button>
+              ))}
+            </span>
+            <span className="text-xs text-app-muted">Rueda: acercar · Arrastrar: mover · Lupa: seleccionar un área · Doble clic en un punto: ficha</span>
+          </div>
+          <ReactECharts ref={grafico} option={option} style={{ height: 520 }}
+            onEvents={{ dblclick: ({ data }) => data?.p && setFicha(data.p) }} />
+          {fuera > 0 && <p className="mt-1 text-xs text-app-muted">{fuera} persona{fuera > 1 ? 's' : ''} sin evaluación HAY de su cargo no aparece{fuera > 1 ? 'n' : ''} en el gráfico.</p>}
         </div>
-        <ReactECharts ref={grafico} option={option} style={{ height: 520 }}
-          onEvents={{ dblclick: ({ data }) => data?.p && setFicha(data.p) }} />
-        {fuera > 0 && <p className="mt-1 text-xs text-app-muted">{fuera} persona{fuera > 1 ? 's' : ''} sin evaluación HAY de su cargo no aparece{fuera > 1 ? 'n' : ''} en el gráfico.</p>}
-      </div>
+      </details>
+
+      <TablaPersonas lista={lista} fmt={moneda} onFicha={setFicha} />
 
       {ficha && <FichaPersona p={ficha} personas={personas} estudio={estudio} colores={colores} onCerrar={() => setFicha(null)} />}
     </div>

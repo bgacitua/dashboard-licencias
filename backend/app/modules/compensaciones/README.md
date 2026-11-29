@@ -26,6 +26,7 @@ GET  /api/v1/compensaciones/dotacion/historial?estudio_id&employee_id -> cambios
 `POST /analisis` es solo admin (403); con `cargo_empresa_id` (homologación) el cargo debe ser del país del estudio (400).
 Vigente = el último análisis por (estudio, cargo). `compensaciones.cargo_empresa` la llena n8n desde Snowflake (upsert, no borra).
 El descriptor que va al match es `description` + los 10 primeros títulos CBO del cargo (solo BR: `code` = código CBO, tabla `compensaciones.cbo`, migración 035).
+`description_manual` / `requirements_manual` (migración 041, `carga_compensaciones.py descriptores <excel>`) le ganan a `description` / `requirements` de Snowflake; n8n no las toca.
 
 ## Evaluación HAY
 
@@ -44,6 +45,9 @@ Cruce: persona → `role_id` → `cargo_empresa` → homologación vigente (`v_h
 Si el cargo (o híbrido) no tiene P25 y P75 en el nivel, se usa el juego completo (P25, mediana, promedio, P75) de su
 subfamilia (core `.000`, promedio simple si son varias); no se marca en pantalla.
 **`rh.vw_employees_anterior` y `rh.vw_job_history_cambios` las mantiene el ETL (`create.py`), no el repo.**
+Brasil (migración 043): `v_dotacion` lee `compensaciones.nomina_br`, que llena n8n desde Snowflake
+(`landing.memphis_brasil.funcionarios`, solo `VINCULO_EMPREG = 1`; sueldo = `VLR_SALARIO_NORMAL`) con upsert por `chave`.
+No borra: los desvinculados quedan con `dt_deslig` y la vista los excluye. Sin empresa, centro de costo, jefe, foto ni historial.
 
 Bandas internas (tabla `banda`, migración 040; reemplaza la vista en vivo `v_banda` de la 039): una fila por país y
 grado HAY con mínimo, midpoint y máximo mensuales, copiados de la "Tabla Ajustada" de la hoja `bandas` del Excel del
@@ -58,6 +62,7 @@ Se maneja en la tabla `compensaciones.acceso` (migración 036), una fila por use
 y ve Historial y Dotación; `admin = false` solo usa Buscar cargo (sin guardar) y
 Cargos empresa en lectura (sin la calculadora HAY), en los países de `paises`. Sin fila no ve estudios.
 Un estudio de otro país responde 404. Los cambios rigen sin reiniciar.
+`lector = true` (migración 042, con `admin = false`) ve todas las pestañas (Historial, Dotación, calculadora HAY) de sus `paises`, pero sin guardar ni borrar: no ve la cola masiva, Editar ni los botones de guardar, y los endpoints de escritura le responden 403.
 
 Solo `POST /analisis`, `DELETE /analisis/{id}` y `POST /hay/evaluacion` escriben en BD: probar cargos y niveles no deja registros.
 Al abrir un análisis del historial el resultado se recalcula con el estudio.
@@ -105,6 +110,7 @@ psql -d rh_cramer -f backend/migrations/037_compensaciones_hay.sql
 psql -d rh_cramer -f backend/migrations/038_dotacion.sql
 psql -d rh_cramer -f backend/migrations/039_bandas.sql
 psql -d rh_cramer -f backend/migrations/040_bandas_fijas.sql
+psql -d rh_cramer -f backend/migrations/041_descriptor_manual.sql
 ```
 
 Idempotente. Crea el schema si falta, deja intactos los datos y da de alta el

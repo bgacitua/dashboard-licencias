@@ -6,7 +6,7 @@ import EvaluacionHay from './EvaluacionHay'
 const ESTADISTICAS = [['p25', 'P25'], ['mediana', 'Mediana'], ['promedio', 'Promedio'], ['p75', 'P75']]
 
 // Cifras de la homologación vigente: COMP1 mensual (cargos / híbrido) y COMP3_REAL anual (subfamilia / promedio).
-function Detalle({ c, estudio, evaluados, esAdmin, onHay }) {
+function Detalle({ c, estudio, evaluados, esAdmin, lector, onHay }) {
   const [r, setR] = useState(null)
   const [hay, setHay] = useState(false)
   const [error, setError] = useState('')
@@ -54,17 +54,17 @@ function Detalle({ c, estudio, evaluados, esAdmin, onHay }) {
           ))}
         </details>
       )}
-      {esAdmin && ( // la calculadora HAY es solo del admin; el resto ve el grado en la fila
+      {(esAdmin || lector) && ( // la calculadora HAY es del admin y del lector (sin guardar); el resto ve el grado en la fila
         <button type="button" onClick={() => setHay(!hay)} className="text-xs font-medium text-app-muted hover:text-app-ink">
           {hay ? '▾' : '▸'} Evaluación HAY
         </button>
       )}
-      {hay && <EvaluacionHay c={c} evaluados={evaluados} onGuardado={(h) => onHay(c.id, h)} />}
+      {hay && <EvaluacionHay c={c} pais={estudio.pais} evaluados={evaluados} onGuardado={(h) => onHay(c.id, h)} soloLectura={!esAdmin} />}
     </div>
   )
 }
 
-function Fila({ c, estudio, evaluados, esAdmin, onEditar, onHay }) {
+function Fila({ c, estudio, evaluados, esAdmin, lector, onEditar, onHay }) {
   const [abierto, setAbierto] = useState(false)
   return (
     <div>
@@ -87,12 +87,12 @@ function Fila({ c, estudio, evaluados, esAdmin, onEditar, onHay }) {
           </button>
         )}
       </div>
-      {abierto && <Detalle c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} onHay={onHay} />}
+      {abierto && <Detalle c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} lector={lector} onHay={onHay} />}
     </div>
   )
 }
 
-export default function CargosEmpresa({ estudio, cargos, todos, esAdmin, soloActivos, onSoloActivos, onEditar, onHay }) {
+export default function CargosEmpresa({ estudio, cargos, todos, esAdmin, lector, soloActivos, onSoloActivos, onEditar, onHay }) {
   const [q, setQ] = useState('')
   const [orden, setOrden] = useState('') // '' original | desc | asc por grado HAY
   if (!cargos) return <p className="text-sm text-app-muted">Cargando…</p>
@@ -129,7 +129,7 @@ export default function CargosEmpresa({ estudio, cargos, todos, esAdmin, soloAct
         <p className="text-sm text-app-muted">No hay cargos para mostrar.</p>
       ) : (
         <div className="divide-y divide-app-line rounded-xl border border-app-line bg-white text-sm">
-          {lista.map((c) => <Fila key={c.id} c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} onEditar={onEditar} onHay={onHay} />)}
+          {lista.map((c) => <Fila key={c.id} c={c} estudio={estudio} evaluados={evaluados} esAdmin={esAdmin} lector={lector} onEditar={onEditar} onHay={onHay} />)}
         </div>
       )}
     </div>
