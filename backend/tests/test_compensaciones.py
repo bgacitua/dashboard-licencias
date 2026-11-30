@@ -181,10 +181,10 @@ def test_cargos_empresa_por_estudio_y_404():
 def test_dotacion_por_estudio_y_404():
     fila = {"employee_id": 3, "nombre": "Ana"}
     db = FakeSession({"FROM compensaciones.estudio WHERE": [ESTUDIO], "JOIN compensaciones.v_dotacion d": [fila]})
-    assert router.dotacion(1, db, router.Acceso("gpavez", False, ["CL"])) == [fila]
+    assert router.dotacion(1, db, router.Acceso("gpavez", True, None)) == [fila]
     assert db.llamadas[-1][1] == {"estudio_id": 1}
     assert "factor_mensual" in db.llamadas[-1][0] and "d.pais = 'CL'" in db.llamadas[-1][0]
-    assert "v_banda b ON b.pais = e.pais AND b.grado = hv.grado" in db.llamadas[-1][0]
+    assert "compensaciones.banda b ON b.pais = e.pais AND b.grado = hv.grado" in db.llamadas[-1][0]
     assert "ORDER BY (x.p25 IS NOT NULL AND x.p75 IS NOT NULL) DESC, x.es_core" in db.llamadas[-1][0]
     try:
         service.dotacion(FakeSession({}), 99)
@@ -193,9 +193,21 @@ def test_dotacion_por_estudio_y_404():
     else:
         raise AssertionError("debió responder 404")
     db = FakeSession({"FROM compensaciones.estudio WHERE": [ESTUDIO]})
-    peru = router.Acceso("rrhh_pe", False, ["PE"])
-    assert _status(lambda: router.dotacion(1, db, peru)) == 404 and "v_dotacion" not in db.sql
-    assert _status(lambda: router.historial_persona(1, 3, db, peru)) == 404 and "v_dotacion" not in db.sql
+    chile = router.Acceso("rrhh_cl", False, ["CL"])  # Dotación es solo del admin, aunque tenga el país
+    assert _status(lambda: router.dotacion(1, db, chile)) == 403 and "v_dotacion" not in db.sql
+    assert _status(lambda: router.historial_persona(1, 3, db, chile)) == 403 and "v_dotacion" not in db.sql
+
+
+def test_lector_ve_su_pais_sin_editar():
+    lector = router.Acceso("lector_cl", False, ["CL"], True)
+    db, llamar = _guardar(lector, cargo_ok=True)
+    assert _status(llamar) == 403 and "INSERT" not in db.sql  # no guarda
+    db = FakeSession({})
+    assert _status(lambda: router.borrar(7, db, lector)) == 403 and not db.llamadas  # no borra
+    db = FakeSession({"FROM compensaciones.estudio WHERE": [ESTUDIO]})
+    assert router.historial_persona(1, 3, db, lector) == []  # lee su país
+    peru = router.Acceso("lector_pe", False, ["PE"], True)
+    assert _status(lambda: router.historial(1, db, peru)) == 404  # país ajeno
 
 
 def test_historial_binds():
@@ -236,23 +248,30 @@ def test_homologar_exige_admin_y_mismo_pais():
     assert db.llamadas[-1][1]["cargo_empresa_id"] == 5
 
 
-def test_analisis_sin_cargo_empresa_no_exige_admin():
+def test_analisis_e_historial_solo_admin():
     db, llamar = _guardar(ANALISTA, cargo_ok=False, cargo_empresa_id=None)
+    assert _status(llamar) == 403 and "INSERT" not in db.sql
+    db, llamar = _guardar(ADMIN, cargo_ok=False, cargo_empresa_id=None)
     assert llamar() == {"id": 7}
     assert "cargo_empresa ce" not in db.sql and db.llamadas[-1][1]["cargo_empresa_id"] is None
+    db = FakeSession({})
+    assert _status(lambda: router.historial(1, db, ANALISTA)) == 403
+    assert _status(lambda: router.borrar(7, db, ANALISTA)) == 403 and not db.llamadas
 
 
 def test_acceso_por_pais():
-    admin = FakeSession({"FROM compensaciones.acceso": [{"admin": True, "paises": []}]})
-    assert router._acceso(admin, SimpleNamespace(username="gpavez")) == ("gpavez", True, None)
+    admin = FakeSession({"FROM compensaciones.acceso": [{"admin": True, "lector": False, "paises": []}]})
+    assert router._acceso(admin, SimpleNamespace(username="gpavez")) == ("gpavez", True, None, False)
     assert admin.llamadas[-1][1] == {"username": "gpavez"}
-    assert router._acceso(FakeSession({}), SimpleNamespace(username="nadie")) == ("nadie", False, [])
-    db = FakeSession({"FROM compensaciones.acceso": [{"admin": False, "paises": ["PE"]}]})
+    assert router._acceso(FakeSession({}), SimpleNamespace(username="nadie")) == ("nadie", False, [], False)
+    db = FakeSession({"FROM compensaciones.acceso": [{"admin": False, "lector": False, "paises": ["PE"]}]})
     peru = router._acceso(db, SimpleNamespace(username="rrhh_pe"))
-    assert peru == ("rrhh_pe", False, ["PE"])
+    assert peru == ("rrhh_pe", False, ["PE"], False)
 
     router.estudios(db, peru)
     assert db.llamadas[-1][1] == {"paises": ["PE"]}
+    db = FakeSession({"FROM compensaciones.acceso": [{"admin": False, "lector": True, "paises": ["CL"]}]})
+    assert router._acceso(db, SimpleNamespace(username="lector_cl")) == ("lector_cl", False, ["CL"], True)
     router.estudios(db, router.Acceso("gpavez", True, None))
     assert db.llamadas[-1][1] == {"paises": None}
 
@@ -298,9 +317,39 @@ def test_hay_guardar_solo_admin_y_recalcula():
     assert _status(lambda: router.hay_guardar(body, FakeSession({}), ADMIN)) == 404  # cargo inexistente
 
     db = FakeSession({})
-    router.hay_historial(5, db, ANALISTA)
-    assert db.llamadas[-1][1] == {"cargo_empresa_id": 5, "paises": ["CL"]}
+    assert _status(lambda: router.hay_historial(5, db, ANALISTA)) == 403 and not db.llamadas
+    router.hay_historial(5, db, ADMIN)
+    assert db.llamadas[-1][1] == {"cargo_empresa_id": 5, "paises": None}
     service._tablas_hay = None
+
+
+
+def test_items_solo_admin_edita():
+    from app.modules.compensaciones.schemas import ItemCargoIn, ItemIn
+    body = ItemIn(estudio_id=1, nombre=" Movilización ", tipo="garantizado", forma="monto", periodicidad="mensual", valor=50000)
+    db = FakeSession({})
+    assert _status(lambda: router.crear_item(body, db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.guardar_items_cargo(5, [], db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.crear_item(body, FakeSession({}), ADMIN)) == 409  # nombre repetido en el país
+    db = FakeSession({"INSERT INTO compensaciones.item": [{"id": 3}]})
+    assert router.crear_item(body, db, ADMIN) == {"id": 3}
+    assert db.llamadas[-1][1]["nombre"] == "Movilización" and db.llamadas[-1][1]["usuario"] == "gabriel"
+    assert ItemIn(**{**body.model_dump(), "forma": "uf"}).forma == "uf"  # aguinaldos en UF (CL)
+    db = FakeSession({})
+    router.guardar_items_cargo(5, [ItemCargoIn(item_id=3, valor=1.5)], db, ADMIN)
+    assert "DELETE" in db.llamadas[0][0] and "i.pais = ce.pais" in db.llamadas[1][0]  # no asigna ítems de otro país
+    assert db.llamadas[1][1] == {"item_id": 3, "valor": 1.5, "c": 5}
+    router.items(1, db, ADMIN)
+    assert db.llamadas[-1][1] == {"estudio_id": 1}
+    db = FakeSession({})
+    assert _status(lambda: router.editar_item(3, body, db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.borrar_item(3, db, ANALISTA)) == 403 and not db.llamadas
+    assert _status(lambda: router.editar_item(3, body, db, ADMIN)) == 404
+    assert "i.forma <> :forma" in db.llamadas[0][0] and "nombre" not in db.llamadas[1][1]  # el nombre no se edita
+    db = FakeSession({})
+    db.execute = lambda sql, p=None: (db.llamadas.append((str(sql), p)), SimpleNamespace(rowcount=1))[1]
+    router.borrar_item(3, db, ADMIN)
+    assert "cargo_item" in db.llamadas[0][0] and db.llamadas[1][1] == {"id": 3}  # primero lo quita de los cargos
 
 
 def main():

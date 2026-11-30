@@ -42,3 +42,14 @@ export const getDotacion = (estudio_id) =>
 
 export const getHistorialPersona = (estudio_id, employee_id) =>
   axios.get(`${BASE}/dotacion/historial`, { params: { estudio_id, employee_id } }).then((r) => r.data)
+
+// ---- Ítems de compensación
+export const getItems = (estudio_id) => axios.get(`${BASE}/items`, { params: { estudio_id } }).then((r) => r.data)
+
+export const postItem = (body) => axios.post(`${BASE}/items`, body).then((r) => r.data)
+
+export const putItem = (id, body) => axios.put(`${BASE}/items/${id}`, body).then((r) => r.data)
+
+export const deleteItem = (id) => axios.delete(`${BASE}/items/${id}`)
+
+export const putItemsCargo = (cargo_empresa_id, items) => axios.put(`${BASE}/cargos-empresa/${cargo_empresa_id}/items`, items)

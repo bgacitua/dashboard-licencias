@@ -3,7 +3,7 @@ import { deleteAnalisis, getHistorial } from '../services/compensaciones'
 
 const fecha = (iso) => new Date(iso).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
 
-export default function Historial({ estudio, onAbrir }) {
+export default function Historial({ estudio, onAbrir, soloLectura }) {
   const [lista, setLista] = useState(null)
   const [error, setError] = useState('')
 
@@ -45,10 +45,12 @@ export default function Historial({ estudio, onAbrir }) {
               <td className="whitespace-nowrap px-4 py-2">{a.nivel} <span className="text-app-muted">{a.nivel_nombre}</span></td>
               <td className="px-4 py-2 text-app-muted">{a.creado_por}</td>
               <td className="px-2 py-2 text-right">
-                <button type="button" title="Borrar" onClick={(e) => borrar(e, a)}
-                  className="rounded p-1 text-app-muted hover:bg-red-50 hover:text-red-600">
-                  <span className="material-symbols-outlined text-[18px]">delete</span>
-                </button>
+                {!soloLectura && (
+                  <button type="button" title="Borrar" onClick={(e) => borrar(e, a)}
+                    className="rounded p-1 text-app-muted hover:bg-red-50 hover:text-red-600">
+                    <span className="material-symbols-outlined text-[18px]">delete</span>
+                  </button>
+                )}
               </td>
             </tr>
           ))}

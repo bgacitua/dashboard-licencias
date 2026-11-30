@@ -8,7 +8,7 @@ from . import ia
 from . import repository as repo
 from .config import settings
 
-MEDIDAS = ("COMP1", "COMP3_REAL")
+MEDIDAS = ("COMP1", "COMP2", "COMP3_REAL")
 
 
 def _score(m: dict | None, similitud: float) -> tuple[float, str | None]:

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { getHayHistorial, getHayOpciones, postHayCalcular, postHayEvaluacion } from '../services/compensaciones'
+import { getCargosEmpresa, getEstudios, getHayHistorial, getHayOpciones, postHayCalcular, postHayEvaluacion } from '../services/compensaciones'
 
 const S = ['-', '', '+']
 const ROMANOS = ['I', 'II', 'III', 'IV', 'V', 'VI']
@@ -17,10 +17,13 @@ const VACIO = Object.fromEntries(CAMPOS.map((k) => [k, k.startsWith('signo') ? '
 const entradas = (h) => Object.fromEntries(CAMPOS.map((k) => [k, h[k]]))
 const sel = 'rounded-lg border border-app-line bg-white px-2 py-1.5 text-xs text-app-ink'
 let opcionesP = null // se piden una vez por sesión
+let estudiosP = null // ídem: para copiar desde otro país
+const PAISES = { CL: 'Chile', PE: 'Perú', BR: 'Brasil' }
 
-// Calculadora HAY de un cargo de la empresa: parte de la evaluación vigente, recalcula en vivo y el admin guarda.
+// Calculadora HAY de un cargo de la empresa (solo admin): parte de la evaluación vigente, recalcula en vivo y guarda.
 // `evaluados`: cargos del país con HAY vigente, para copiar su evaluación (ej. de líder a jefe).
-export default function EvaluacionHay({ c, evaluados, esAdmin, onGuardado }) {
+// También se puede copiar desde otro país habilitado (ej. un cargo de Brasil desde su par en Chile).
+export default function EvaluacionHay({ c, pais, evaluados, onGuardado, soloLectura }) {
   const [opciones, setOpciones] = useState(null)
   const [historial, setHistorial] = useState([])
   const [e, setE] = useState(VACIO)
@@ -29,10 +32,14 @@ export default function EvaluacionHay({ c, evaluados, esAdmin, onGuardado }) {
   const [error, setError] = useState('')
   const [guardado, setGuardado] = useState(false)
   const [copia, setCopia] = useState('')
+  const [estudios, setEstudios] = useState([])
+  const [paisCopia, setPaisCopia] = useState(pais)
+  const [otros, setOtros] = useState({}) // país -> sus cargos con HAY vigente
 
   useEffect(() => {
     ;(opcionesP ||= getHayOpciones()).then(setOpciones).catch(() => { opcionesP = null; setError('No se pudieron cargar las tablas HAY.') })
     getHayHistorial(c.id).then((l) => { setHistorial(l); if (l.length) setE(entradas(l[0])) }).catch(() => {})
+    ;(estudiosP ||= getEstudios()).then(setEstudios).catch(() => { estudiosP = null })
   }, [c.id])
 
   useEffect(() => {
@@ -55,13 +62,24 @@ export default function EvaluacionHay({ c, evaluados, esAdmin, onGuardado }) {
     setE((a) => ({ ...a, [k]: x === '' && !k.startsWith('signo') ? null : numerico ? Number(x) : x }))
   }
 
+  // Estudios del más reciente al más antiguo: los cargos de otro país salen de su último estudio
+  const paises = Object.keys(PAISES).filter((p) => estudios.some((x) => x.pais === p))
+  const elegirPais = (p) => {
+    setPaisCopia(p)
+    setCopia('')
+    if (p !== pais) getCargosEmpresa(estudios.find((x) => x.pais === p).id)
+      .then((l) => setOtros((o) => ({ ...o, [p]: l.filter((x) => x.hay_grado != null) })))
+      .catch(() => setError(`No se pudieron cargar los cargos de ${PAISES[p]}.`))
+  }
+  const fuente = paisCopia === pais ? evaluados : otros[paisCopia] || []
+
   const etiqueta = (x) => `${x.name} (${x.code}) · HAY ${x.hay_grado}`
   const copiar = (texto) => {
     setCopia(texto)
-    const o = evaluados.find((x) => x.id !== c.id && etiqueta(x) === texto)
+    const o = fuente.find((x) => x.id !== c.id && etiqueta(x) === texto)
     if (!o) return
     getHayHistorial(o.id)
-      .then((l) => { setE(entradas(l[0])); setGuardado(false); setComentario(`Copia de ${o.name} (${o.code})`); setCopia('') })
+      .then((l) => { setE(entradas(l[0])); setGuardado(false); setComentario(`Copia de ${o.name} (${o.code})${paisCopia !== pais ? ` · ${PAISES[paisCopia]}` : ''}`); setCopia('') })
       .catch(() => setError('No se pudo cargar la evaluación a copiar.'))
   }
 
@@ -72,11 +90,23 @@ export default function EvaluacionHay({ c, evaluados, esAdmin, onGuardado }) {
 
   return (
     <div className="space-y-3 rounded-lg border border-app-line bg-white p-3">
-      <input list={`hay-copia-${c.id}`} value={copia} onChange={(ev) => copiar(ev.target.value)}
-        placeholder="Copiar la evaluación de otro cargo…"
-        className="w-full rounded-lg border border-app-line px-2 py-1.5 text-xs text-app-ink focus:border-app-ink focus:outline-none" />
+      <div className="flex gap-2">
+        {paises.length > 1 && (
+          <div className="inline-flex overflow-hidden rounded-md border border-app-line">
+            {paises.map((p) => (
+              <button key={p} type="button" aria-pressed={paisCopia === p} onClick={() => elegirPais(p)}
+                className={`px-2 py-1 text-xs font-medium ${paisCopia === p ? 'bg-app-brand text-white' : 'text-app-muted hover:text-app-ink'}`}>
+                {PAISES[p]}
+              </button>
+            ))}
+          </div>
+        )}
+        <input list={`hay-copia-${c.id}`} value={copia} onChange={(ev) => copiar(ev.target.value)}
+          placeholder={`Copiar la evaluación de otro cargo${paisCopia !== pais ? ` de ${PAISES[paisCopia]}` : ''}…`}
+          className="flex-1 rounded-lg border border-app-line px-2 py-1.5 text-xs text-app-ink focus:border-app-ink focus:outline-none" />
+      </div>
       <datalist id={`hay-copia-${c.id}`}>
-        {evaluados.filter((x) => x.id !== c.id).map((x) => <option key={x.id} value={etiqueta(x)} />)}
+        {fuente.filter((x) => x.id !== c.id).map((x) => <option key={x.id} value={etiqueta(x)} />)}
       </datalist>
       {GRUPOS.map(([titulo, bloque, puntos, campos]) => (
         <div key={bloque} className="flex flex-wrap items-center gap-2">
@@ -95,16 +125,16 @@ export default function EvaluacionHay({ c, evaluados, esAdmin, onGuardado }) {
       {error && <p className="text-xs text-red-600">{error}</p>}
       {r && <p className="text-sm text-app-ink">Total <b>{r.puntos_total}</b> puntos · Grado HAY <b>{r.grado}</b></p>}
 
-      {esAdmin && (
-        <div className="flex items-center gap-2">
-          <input value={comentario} onChange={(ev) => setComentario(ev.target.value)} maxLength={1000} placeholder="Comentario (opcional)"
-            className="flex-1 rounded-lg border border-app-line px-2 py-1.5 text-xs text-app-ink focus:border-app-ink focus:outline-none" />
+      <div className="flex items-center gap-2">
+        <input value={comentario} onChange={(ev) => setComentario(ev.target.value)} maxLength={1000} placeholder="Comentario (opcional)"
+          className="flex-1 rounded-lg border border-app-line px-2 py-1.5 text-xs text-app-ink focus:border-app-ink focus:outline-none" />
+        {!soloLectura && (
           <button type="button" disabled={!r || guardado} onClick={guardar}
             className="inline-flex h-8 items-center rounded-lg bg-app-brand px-3 text-xs font-semibold text-white hover:bg-app-brand/90 disabled:opacity-50">
             {guardado ? 'Evaluación guardada' : 'Guardar evaluación'}
           </button>
-        </div>
-      )}
+        )}
+      </div>
 
       {historial.length > 0 && (
         <div className="border-t border-app-line pt-2 text-xs text-app-muted">
